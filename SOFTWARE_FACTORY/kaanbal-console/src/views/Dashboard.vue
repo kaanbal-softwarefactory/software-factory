@@ -14,7 +14,7 @@
           <!-- Badge -->
           <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/10 border border-blue-500/20 text-blue-400 text-xs font-medium mb-6">
             <span class="w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse"></span>
-            Open Source Platform
+            Open Source Platformita
           </div>
 
           <h1 class="text-4xl md:text-5xl font-extrabold leading-tight">
