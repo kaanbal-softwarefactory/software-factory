@@ -1041,7 +1041,8 @@ async def deploy_diagnostic(current_user = Depends(get_current_active_user)):
     # 3. Test git ls-remote (lightweight — no clone, just check auth)
     test_repo_url = f"https://{git_user}:{git_token}@bitbucket.org/{bb_workspace}/infra-gitops.git"
     try:
-        proc = subprocess.run(
+        proc = await asyncio.to_thread(
+            subprocess.run,
             ["git", "ls-remote", "--heads", test_repo_url],
             capture_output=True, text=True, timeout=15
         )
@@ -1069,7 +1070,8 @@ async def deploy_diagnostic(current_user = Depends(get_current_active_user)):
     # 4. Test templates repo
     templates_url = f"https://{git_user}:{git_token}@bitbucket.org/{bb_workspace}/{templates_repo}.git"
     try:
-        proc = subprocess.run(
+        proc = await asyncio.to_thread(
+            subprocess.run,
             ["git", "ls-remote", "--heads", templates_url],
             capture_output=True, text=True, timeout=15
         )

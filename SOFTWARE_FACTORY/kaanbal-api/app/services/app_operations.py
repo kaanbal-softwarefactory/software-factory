@@ -17,6 +17,7 @@ leen o escriben el clúster o el repositorio están separadas al final.
 """
 
 from __future__ import annotations
+import asyncio
 
 import os
 import re
@@ -257,8 +258,11 @@ async def gitops_tags(app: str, envs: List[str], *, write: Optional[Mapping[str,
     work = tempfile.mkdtemp(prefix="kaanbal-release-")
     infra = os.path.join(work, "infra-gitops")
     try:
-        result = subprocess.run(["git", "clone", "--depth", "1", deployer.provider.get_auth_clone_url("infra-gitops"), infra],
-                                capture_output=True, text=True, timeout=180)
+        result = await asyncio.to_thread(
+            subprocess.run,
+            ["git", "clone", "--depth", "1", deployer.provider.get_auth_clone_url("infra-gitops"), infra],
+            capture_output=True, text=True, timeout=180,
+        )
         if result.returncode != 0:
             raise OperationError("No se pudo leer infra-gitops. Revisa la credencial de Git de la plataforma.")
         tags: Dict[str, Optional[str]] = {}

@@ -13,6 +13,7 @@ Soporta múltiples ambientes: dev, staging, prod
 """
 
 import asyncio
+import functools
 import os
 import re
 import shutil
@@ -105,6 +106,20 @@ _PROTOCOL_TRAEFIK_ANNOTATIONS = {
         "traefik.ingress.kubernetes.io/service.serversscheme": "h2c",
     },
 }
+
+
+# Estas operaciones clonan infra-gitops en la misma carpeta (self.workspace) y la
+# borran al terminar. Como el clone y el push ya no bloquean el event loop, dos
+# podrían cruzarse y borrarse la copia: corren de a una.
+_SHARED_INFRA_LOCK = asyncio.Lock()
+
+
+def _one_at_a_time(fn):
+    @functools.wraps(fn)
+    async def wrapper(*args, **kwargs):
+        async with _SHARED_INFRA_LOCK:
+            return await fn(*args, **kwargs)
+    return wrapper
 
 
 class AppDeployer:
@@ -897,7 +912,8 @@ class AppDeployer:
         # Clone infra
         if not os.path.exists(infra_path):
             try:
-                subprocess.run(
+                await asyncio.to_thread(
+                    subprocess.run,
                     ["git", "clone", infra_auth_url, infra_path],
                     check=True, capture_output=True
                 )
@@ -908,7 +924,8 @@ class AppDeployer:
         # Clone templates monorepo
         if not os.path.exists(templates_path):
             try:
-                subprocess.run(
+                await asyncio.to_thread(
+                    subprocess.run,
                     ["git", "clone", templates_auth_url, templates_path],
                     check=True, capture_output=True
                 )
@@ -1094,7 +1111,7 @@ class AppDeployer:
             cwd = os.path.dirname(new_app_path)
             
             # Use shell=True to handle npm/npx/pip commands correctly on certain OS
-            subprocess.run(command, cwd=cwd, shell=True, check=True)
+            await asyncio.to_thread(subprocess.run, command, cwd=cwd, shell=True, check=True)
             
             # Post commands
             post_commands = scaffold_config.get("post_commands", [])
@@ -1113,9 +1130,9 @@ class AppDeployer:
                     if real_cmd.startswith("&&"): real_cmd = real_cmd[2:].strip()
                     
                     if real_cmd:
-                        subprocess.run(real_cmd, cwd=new_app_path, shell=True, check=True)
+                        await asyncio.to_thread(subprocess.run, real_cmd, cwd=new_app_path, shell=True, check=True)
                 else:
-                    subprocess.run(cmd, cwd=cwd, shell=True, check=True)
+                    await asyncio.to_thread(subprocess.run, cmd, cwd=cwd, shell=True, check=True)
                 
         except subprocess.CalledProcessError as e:
             raise Exception(f"Scaffold command failed: {str(e)}")
@@ -1264,7 +1281,7 @@ class AppDeployer:
             ["git", "remote", "add", "origin", auth_repo_url],
         ]
         for cmd in local_commands:
-            result = subprocess.run(cmd, cwd=new_app_path, capture_output=True, text=True)
+            result = await asyncio.to_thread(subprocess.run, cmd, cwd=new_app_path, capture_output=True, text=True)
             if result.returncode != 0:
                 error_msg = result.stderr or result.stdout or "Unknown error"
                 raise Exception(self._sanitize_error(f"Git push failed: {error_msg}"))
@@ -1276,7 +1293,7 @@ class AppDeployer:
         max_attempts = 8
         last_error = "Unknown error"
         for attempt in range(1, max_attempts + 1):
-            result = subprocess.run(push_cmd, cwd=new_app_path, capture_output=True, text=True)
+            result = await asyncio.to_thread(subprocess.run, push_cmd, cwd=new_app_path, capture_output=True, text=True)
             if result.returncode == 0:
                 break
             last_error = result.stderr or result.stdout or "Unknown error"
@@ -2021,7 +2038,8 @@ class AppDeployer:
         so the deploy is not blocked by infra access issues.
         """
         try:
-            result = subprocess.run(
+            result = await asyncio.to_thread(
+                subprocess.run,
                 ["kubectl", "get", "deployment", "operator", "-n", "tailscale",
                  "-o", "jsonpath={.status.availableReplicas}"],
                 capture_output=True, text=True, timeout=10
@@ -3502,6 +3520,7 @@ secretGenerator:
         with open(overlay_kust, "r") as f:
             return db_env.parse_kustomize_literals(f.read())
 
+    @_one_at_a_time
     async def repair_db_bindings(self, app_name: str, environments: list) -> dict:
         """Publicar los nombres convencionales del motor en una app ya desplegada.
 
@@ -3517,7 +3536,8 @@ secretGenerator:
         infra_path = os.path.join(self.workspace, "infra-gitops")
         if os.path.exists(infra_path):
             shutil.rmtree(infra_path)
-        subprocess.run(
+        await asyncio.to_thread(
+            subprocess.run,
             ["git", "clone", self.provider.get_auth_clone_url("infra-gitops"), infra_path],
             check=True, capture_output=True,
         )
@@ -3550,6 +3570,7 @@ secretGenerator:
 
         return report
 
+    @_one_at_a_time
     async def set_app_variable(self, app_name: str, variable: str, value: str, environments: list, *, overwrite: bool = False) -> dict:
         """Agregar (o, con overwrite, cambiar) una variable en los overlays de una app.
 
@@ -3563,7 +3584,8 @@ secretGenerator:
         infra_path = os.path.join(self.workspace, "infra-gitops")
         if os.path.exists(infra_path):
             shutil.rmtree(infra_path)
-        subprocess.run(
+        await asyncio.to_thread(
+            subprocess.run,
             ["git", "clone", self.provider.get_auth_clone_url("infra-gitops"), infra_path],
             check=True, capture_output=True,
         )
@@ -3594,6 +3616,7 @@ secretGenerator:
 
         return report
 
+    @_one_at_a_time
     async def remove_app_variable(self, app_name: str, variable: str, environments: list, *, dry_run: bool = False) -> dict:
         """Quitar una variable de los overlays de una app (el valor se pierde: no hay cómo recuperarlo).
 
@@ -3606,7 +3629,8 @@ secretGenerator:
         infra_path = os.path.join(self.workspace, "infra-gitops")
         if os.path.exists(infra_path):
             shutil.rmtree(infra_path)
-        subprocess.run(
+        await asyncio.to_thread(
+            subprocess.run,
             ["git", "clone", self.provider.get_auth_clone_url("infra-gitops"), infra_path],
             check=True, capture_output=True,
         )
@@ -3663,6 +3687,7 @@ secretGenerator:
         app_links.check_database_variables(provider["name"], env, alias, engine, variables)
         return variables
 
+    @_one_at_a_time
     async def link_apps(self, consumer: dict, provider: dict, *, environments: list, alias: str, kind: str,
                         ports: Optional[dict] = None, dry_run: bool = False, before_push=None) -> dict:
         """Darle a una app las variables para hablar con otra (ver app_links.py).
@@ -3677,7 +3702,8 @@ secretGenerator:
         infra_path = os.path.join(self.workspace, "infra-gitops")
         if os.path.exists(infra_path):
             shutil.rmtree(infra_path)
-        subprocess.run(
+        await asyncio.to_thread(
+            subprocess.run,
             ["git", "clone", self.provider.get_auth_clone_url("infra-gitops"), infra_path],
             check=True, capture_output=True,
         )
@@ -3711,6 +3737,7 @@ secretGenerator:
 
         return {"environments": report, "committed": bool(planned) and not dry_run}
 
+    @_one_at_a_time
     async def unlink_apps(self, app_name: str, names_by_env: dict, *, provider_name: str) -> dict:
         """Quitar de una app exactamente las variables que puso un vínculo."""
         from app.services import app_links
@@ -3719,7 +3746,8 @@ secretGenerator:
         infra_path = os.path.join(self.workspace, "infra-gitops")
         if os.path.exists(infra_path):
             shutil.rmtree(infra_path)
-        subprocess.run(
+        await asyncio.to_thread(
+            subprocess.run,
             ["git", "clone", self.provider.get_auth_clone_url("infra-gitops"), infra_path],
             check=True, capture_output=True,
         )
@@ -3919,13 +3947,14 @@ patches:
             ["git", "config", "user.email", f"kaanbal@{self.domain}"],
             ["git", "config", "user.name", "Kaanbal Engine"],
         ]:
-            subprocess.run(cmd, cwd=infra_path, capture_output=True)
+            await asyncio.to_thread(subprocess.run, cmd, cwd=infra_path, capture_output=True)
         
         # Stage all changes
-        subprocess.run(["git", "add", "."], cwd=infra_path, check=True, capture_output=True)
+        await asyncio.to_thread(subprocess.run, ["git", "add", "."], cwd=infra_path, check=True, capture_output=True)
         
         # Commit — may fail if no changes (that's OK)
-        commit_result = subprocess.run(
+        commit_result = await asyncio.to_thread(
+            subprocess.run,
             ["git", "commit", "-m", commit_message],
             cwd=infra_path, capture_output=True, text=True
         )
@@ -3937,20 +3966,23 @@ patches:
             raise Exception(f"Git commit failed for infra-gitops: {self._sanitize_error(commit_result.stderr or commit_result.stdout)}")
         
         # Pull with rebase to avoid conflicts with CD pipeline pushes
-        pull_result = subprocess.run(
+        pull_result = await asyncio.to_thread(
+            subprocess.run,
             ["git", "pull", "--rebase", "origin", "main"],
             cwd=infra_path, capture_output=True, text=True
         )
         if pull_result.returncode != 0:
             logger.warning(f"Git pull --rebase failed for infra-gitops: {pull_result.stderr}")
             # Try without rebase
-            subprocess.run(
+            await asyncio.to_thread(
+                subprocess.run,
                 ["git", "rebase", "--abort"],
                 cwd=infra_path, capture_output=True
             )
         
         # Push — THIS MUST SUCCEED
-        push_result = subprocess.run(
+        push_result = await asyncio.to_thread(
+            subprocess.run,
             ["git", "push", "origin", "main"],
             cwd=infra_path, capture_output=True, text=True
         )
@@ -4224,18 +4256,21 @@ patches:
             if branch and branch != "main":  # main ya existe
                 try:
                     # Crear branch desde main
-                    subprocess.run(
+                    await asyncio.to_thread(
+                        subprocess.run,
                         ["git", "checkout", "-b", branch],
                         cwd=app_path, check=True, capture_output=True
                     )
-                    result = subprocess.run(
+                    result = await asyncio.to_thread(
+                        subprocess.run,
                         ["git", "push", "-u", "origin", branch],
                         cwd=app_path, capture_output=True, text=True
                     )
                     if result.returncode != 0:
                         logger.error(f"Failed to push branch {branch}: {self._sanitize_error(result.stderr)}")
                     # Volver a main
-                    subprocess.run(
+                    await asyncio.to_thread(
+                        subprocess.run,
                         ["git", "checkout", "main"],
                         cwd=app_path, capture_output=True
                     )
@@ -4362,6 +4397,7 @@ patches:
         """Enable CI/CD for the repo using the current provider"""
         await self.provider.enable_ci(app_name)
 
+    @_one_at_a_time
     async def delete_app(self, app_name: str, environments: list[str] | None = None, provider_name: str = None):
         """
         Elimina una app completa:
@@ -4402,21 +4438,21 @@ patches:
         if os.path.exists(infra_path):
             shutil.rmtree(infra_path)
 
-        subprocess.run(["git", "clone", auth_infra_url, infra_path], check=True, capture_output=True)
+        await asyncio.to_thread(subprocess.run, ["git", "clone", auth_infra_url, infra_path], check=True, capture_output=True)
 
         # Configurar git user
-        subprocess.run(["git", "config", "user.email", f"kaanbal@{self.domain}"], cwd=infra_path)
-        subprocess.run(["git", "config", "user.name", "Kaanbal Engine"], cwd=infra_path)
+        await asyncio.to_thread(subprocess.run, ["git", "config", "user.email", f"kaanbal@{self.domain}"], cwd=infra_path)
+        await asyncio.to_thread(subprocess.run, ["git", "config", "user.name", "Kaanbal Engine"], cwd=infra_path)
 
         app_dir = os.path.join(infra_path, "apps", app_name)
         
         if os.path.exists(app_dir):
             # Eliminar directorio
-            subprocess.run(["git", "rm", "-r", f"apps/{app_name}"], cwd=infra_path, check=True)
+            await asyncio.to_thread(subprocess.run, ["git", "rm", "-r", f"apps/{app_name}"], cwd=infra_path, check=True)
             
             # Commit y Push
-            subprocess.run(["git", "commit", "-m", f"chore: delete app {app_name}"], cwd=infra_path, check=True)
-            subprocess.run(["git", "push", "origin", "main"], cwd=infra_path, check=True)
+            await asyncio.to_thread(subprocess.run, ["git", "commit", "-m", f"chore: delete app {app_name}"], cwd=infra_path, check=True)
+            await asyncio.to_thread(subprocess.run, ["git", "push", "origin", "main"], cwd=infra_path, check=True)
             cleanup_report["infra"] = {"removed": True, "status": "deleted"}
         else:
             cleanup_report["infra"] = {"removed": False, "status": "not_found"}

@@ -67,12 +67,17 @@ spec:
             port: 8000
           initialDelaySeconds: 10
           periodSeconds: 30
+          # El valor por omisión (1 s) reinicia la API ante una pausa breve, como
+          # una consulta lenta a la base: entonces mueren con ella las operaciones
+          # en segundo plano (cambios de exposición, mudanzas de dominio).
+          timeoutSeconds: 5
         readinessProbe:
           httpGet:
             path: /health
             port: 8000
           initialDelaySeconds: 5
           periodSeconds: 10
+          timeoutSeconds: 5
         volumeMounts:
         - name: workspace
           mountPath: /workspace

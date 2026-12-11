@@ -1,3 +1,4 @@
+import asyncio
 import os
 import json
 import subprocess
@@ -11,6 +12,10 @@ from app.db import get_db
 from app.config import settings
 
 logger = logging.getLogger(__name__)
+
+
+# El caché de plantillas es una sola carpeta: un clone y un pull a la vez la rompen.
+_TEMPLATES_LOCK = asyncio.Lock()
 
 
 class TemplateService:
@@ -70,6 +75,10 @@ class TemplateService:
     
     async def _ensure_templates_cached(self, force=False):
         """Clone or pull the latest templates repository"""
+        async with _TEMPLATES_LOCK:
+            return await self._sync_templates(force)
+
+    async def _sync_templates(self, force=False):
         if not force and self._last_sync:
             if datetime.utcnow() - self._last_sync < timedelta(seconds=self.refresh_interval):
                 return True
@@ -80,14 +89,16 @@ class TemplateService:
         try:
             if not self.cache_dir.exists():
                 logger.info(f"Cloning templates repository")
-                subprocess.run(
+                await asyncio.to_thread(
+                    subprocess.run,
                     ["git", "clone", "--depth", "1", repo_url, str(self.cache_dir)],
                     check=True,
                     capture_output=True
                 )
             else:
                 logger.info("Pulling latest templates")
-                subprocess.run(
+                await asyncio.to_thread(
+                    subprocess.run,
                     ["git", "-C", str(self.cache_dir), "pull"],
                     check=True,
                     capture_output=True

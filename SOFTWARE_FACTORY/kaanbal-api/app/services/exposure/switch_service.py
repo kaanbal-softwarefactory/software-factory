@@ -1,5 +1,6 @@
 """Exposure switch + lifecycle (Fase 2) — post-deploy mode changes."""
 from __future__ import annotations
+import asyncio
 
 import logging
 import os
@@ -133,7 +134,8 @@ class ExposureSwitchService:
         try:
             auth_url = self.deployer.provider.get_auth_clone_url("infra-gitops")
             import subprocess
-            rc = subprocess.run(
+            rc = await asyncio.to_thread(
+                subprocess.run,
                 ["git", "clone", "--depth", "1", auth_url, infra_path],
                 capture_output=True, text=True, timeout=180,
             )
@@ -571,7 +573,8 @@ class ExposureSwitchService:
         try:
             auth_url = self.deployer.provider.get_auth_clone_url("infra-gitops")
             import subprocess
-            rc = subprocess.run(
+            rc = await asyncio.to_thread(
+                subprocess.run,
                 ["git", "clone", "--depth", "1", auth_url, infra_path],
                 capture_output=True, text=True, timeout=180,
             )
@@ -621,7 +624,8 @@ class ExposureSwitchService:
         try:
             auth_url = self.deployer.provider.get_auth_clone_url("infra-gitops")
             import subprocess
-            rc = subprocess.run(
+            rc = await asyncio.to_thread(
+                subprocess.run,
                 ["git", "clone", "--depth", "1", auth_url, infra_path],
                 capture_output=True, text=True, timeout=180,
             )
@@ -712,7 +716,8 @@ class ExposureSwitchService:
             try:
                 auth_url = self.deployer.provider.get_auth_clone_url("infra-gitops")
                 import subprocess
-                rc = subprocess.run(
+                rc = await asyncio.to_thread(
+                    subprocess.run,
                     ["git", "clone", "--depth", "1", auth_url, infra_path],
                     capture_output=True, text=True, timeout=180,
                 )
